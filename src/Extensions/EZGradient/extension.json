@@ -1,0 +1,14 @@
+{
+  "name": "EZGradient",
+  "display_name": "EZGradient",
+  "description": "EZGradient for Pixelorama.",
+  "author": "AllHailSeizure",
+  "version": "0.1",
+  "supported_api_versions": [
+    10
+  ],
+  "license": "MIT",
+  "nodes": [
+    "Main.tscn"
+  ]
+}
