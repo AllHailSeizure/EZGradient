@@ -47,16 +47,19 @@ jobs:
           echo "GODOT=$RUNNER_TEMP/godot/Godot_v4.7.1-stable_linux.x86_64" >> "$GITHUB_ENV"
           rm godot.zip
 
-      - name: Build extension PCK
+      - name: Build extension ZIP and PCK
         shell: bash
         run: |
           set -euo pipefail
-          python3 build.py --format pck 2>&1 | tee "$RUNNER_TEMP/godot-build.log"
-          if grep -Eq 'SCRIPT ERROR:|ERROR:' "$RUNNER_TEMP/godot-build.log"; then
-            exit 1
-          fi
+          for format in zip pck; do
+            log="$RUNNER_TEMP/godot-build-$format.log"
+            python3 build.py --format "$format" 2>&1 | tee "$log"
+            if grep -Eq 'SCRIPT ERROR:|ERROR:' "$log"; then
+              exit 1
+            fi
+          done
           cd dist
-          sha256sum -- *.pck > SHA256SUMS.txt
+          sha256sum -- *.pck *.zip > SHA256SUMS.txt
 
       - name: Publish GitHub release
         env:
@@ -64,4 +67,4 @@ jobs:
         shell: bash
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes dist/*.pck dist/SHA256SUMS.txt
+            --verify-tag --generate-notes dist/*.pck dist/*.zip dist/SHA256SUMS.txt
