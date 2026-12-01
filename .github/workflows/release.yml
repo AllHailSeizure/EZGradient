@@ -1,40 +1,52 @@
 name: Release
+run-name: Release ${{ inputs.tag }}
 
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag (for example v0.1)
+        required: true
+        type: string
 
 permissions:
   actions: read
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    if: github.event.created
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Require green CI on master
+      - name: Validate tag and require green CI on master
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          commit="$(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "$commit" origin/master; then
-            echo '::error::The tagged commit must be on master.'
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            echo '::error::Select master when running the release workflow.'
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" != v* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo '::error::Enter a valid version tag starting with v, for example v0.1.'
             exit 1
           fi
           conclusion="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
-            --branch master --event push --commit "$commit" --limit 1 \
+            --branch master --event push --commit "$GITHUB_SHA" --limit 1 \
             --json conclusion --jq '.[0].conclusion // empty')"
           if [[ "$conclusion" != success ]]; then
-            echo '::error::The tagged commit needs a successful CI run from a push to master. Rerun this workflow after CI passes.'
+            echo '::error::This master commit needs a successful CI run from a push to master. Rerun this workflow after CI passes.'
             exit 1
           fi
 
@@ -61,10 +73,20 @@ jobs:
           cd dist
           sha256sum -- *.pck *.zip > SHA256SUMS.txt
 
-      - name: Publish GitHub release
+      - name: Create tag and publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          set -euo pipefail
+          tag_ref="refs/tags/$RELEASE_TAG"
+          tag_commit="$(git ls-remote --refs origin "$tag_ref" | cut -f1)"
+          if [[ -z "$tag_commit" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=$tag_ref" -f "sha=$GITHUB_SHA" --silent
+          elif [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo '::error::This tag is already in use. Enter an unused tag.'
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes dist/*.pck dist/*.zip dist/SHA256SUMS.txt
